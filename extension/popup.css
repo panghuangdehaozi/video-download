@@ -33,7 +33,7 @@ h2 {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
-header, button, nav, a, .settings, #transfer, .meter {
+header, button, nav, a, .settings, .transfer, .meter {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -115,7 +115,17 @@ select:disabled { padding-right: 10px }
 select:disabled + svg { display: none }
 .select svg { position: absolute; right: 8px; top: 9px; width: 16px; height: 16px; pointer-events: none }
 #size { margin-left: auto; white-space: nowrap }
-#download, #cancel, .meter { height: 44px }
+#tasks { max-height: 215px; overflow-y: auto }
+article + article, #media:not([hidden]) + #tasks article:first-child:has(h3:not([hidden])) { margin-top: 12px }
+h3 {
+  font-size: 13px;
+  font-weight: 550;
+  margin: 0 0 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#download, .cancel, .meter { height: 44px }
 #download {
   width: 100%;
   background: var(--accent);
@@ -124,7 +134,8 @@ select:disabled + svg { display: none }
   font-weight: 600;
 }
 #download:hover { background: #1d43cb }
-#cancel { width: 44px; border: 1px solid var(--line) }
+.cancel { width: 44px; border: 1px solid var(--line) }
+.meter.error { height: auto; min-height: 44px; padding: 6px 9px; font-size: 13px; overflow-wrap: anywhere }
 .meter {
   position: relative;
   isolation: isolate;

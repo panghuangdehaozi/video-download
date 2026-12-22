@@ -2,9 +2,19 @@
   "manifest_version": 3,
   "name": "拾帧 · 视频下载",
   "description": "将当前抖音或哔哩哔哩视频保存为 MP4。",
-  "version": "1.0.0",
-  "minimum_chrome_version": "106",
-  "permissions": ["activeTab", "scripting"],
+  "version": "1.1.0",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "activeTab", "scripting", "offscreen", "downloads",
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "host_permissions": [
+    "https://*.bilivideo.com/*",
+    "https://*.bilivideo.cn/*",
+    "https://*.bilivideo.net/*",
+    "https://*.douyinvod.com/*"
+  ],
+  "background": { "service_worker": "background.js" },
   "icons": {
     "16": "icons/16.png",
     "32": "icons/32.png",

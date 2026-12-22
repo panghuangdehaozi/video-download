@@ -1,7 +1,8 @@
 import { readBilibili, readDouyin } from './sources.js'
 
 const $ = selector => document.querySelector(selector)
-let media, platform, target, port
+const tasks = new Map()
+let media, platform, tabId, port
 
 function formatSize(bytes) {
   if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + ' GB'
@@ -16,7 +17,7 @@ function formatTime(seconds) {
 }
 
 function status(text, { sites = false, error = false } = {}) {
-  $('#empty').hidden = false
+  $('#empty').hidden = sites && tasks.size > 0
   $('#media').hidden = true
   $('#status').textContent = text
   $('#status').classList.toggle('error', error)
@@ -26,7 +27,6 @@ function status(text, { sites = false, error = false } = {}) {
 
 function busy(active) {
   $('#download').hidden = active
-  $('#transfer').hidden = !active
   $('#quality').disabled = active || media.choices.length === 1
   $('#refresh').disabled = active
 }
@@ -36,7 +36,7 @@ function updateSize() {
   $('#size').textContent = choice.size ? (choice.estimated ? '约 ' : '') + formatSize(choice.size) : ''
 }
 
-function showMedia(result, index = 0) {
+function showMedia(result) {
   media = result
   $('#empty').hidden = true
   $('#media').hidden = false
@@ -56,18 +56,23 @@ function showMedia(result, index = 0) {
   $('#duration').hidden = !Number.isFinite(media.duration) || media.duration <= 0
   if (!$('#duration').hidden) $('#duration').textContent = formatTime(media.duration)
   $('#quality').replaceChildren(...media.choices.map((item, i) => new Option(item.label, i)))
-  $('#quality').selectedIndex = index
   $('#message').textContent = ''
-  busy(false)
+  renderTasks()
   updateSize()
 }
 
 async function identify() {
+  media = undefined
+  $('#message').textContent = ''
+  if (!platform) {
+    status('当前页不支持视频下载', { sites: true })
+    return
+  }
   status('正在识别视频…')
   try {
     const douyin = platform === '抖音'
     const [{ result }] = await chrome.scripting.executeScript({
-      target,
+      target: { tabId },
       world: douyin ? 'MAIN' : 'ISOLATED',
       func: douyin ? readDouyin : readBilibili
     })
@@ -78,70 +83,99 @@ async function identify() {
   }
 }
 
-function onMessage(event) {
-  switch (event.type) {
-    case 'ready':
-      identify()
-      break
-    case 'running':
-      showMedia(event.media, event.index)
-      busy(true)
-      break
-    case 'progress': {
-      if (event.total) {
-        const percent = Math.floor(event.bytes * 100 / event.total)
-        $('progress').value = percent
-        $('#progressText').textContent = '下载中 ' + percent + '%'
-      } else {
-        $('progress').removeAttribute('value')
-        $('#progressText').textContent = event.bytes ? '下载中 · ' + formatSize(event.bytes) : '下载中…'
-      }
-      break
+function renderTasks() {
+  let currentIndex = -1
+  for (const [id, task] of tasks) {
+    const selected = tabId === task.tabId && media?.title === task.title && task.stage !== 'failed'
+      ? media.choices.findIndex(choice => choice.label === task.label) : -1
+    let row = document.getElementById(id)
+    if (!row) {
+      row = $('#task').content.firstElementChild.cloneNode(true)
+      row.id = id
+      row.querySelector('h3').textContent = task.title
+      $('#tasks').append(row)
     }
-    case 'merging':
-      $('progress').value = 100
-      $('#progressText').textContent = '合并音视频…'
-      break
-    case 'retry':
-      $('#progressText').textContent = '正在切换下载线路…'
-      break
-    case 'failed':
-      if (!media) {
-        status(event.message, { error: true })
+    if (selected >= 0) currentIndex = selected
+    row.querySelector('h3').hidden = selected >= 0
+    const progress = row.querySelector('progress')
+    const text = row.querySelector('span')
+    const cancel = row.querySelector('button')
+    cancel.hidden = task.stage === 'saving'
+    cancel.onclick = () => port.postMessage({ type: task.stage === 'failed' ? 'dismiss' : 'cancel', id })
+    progress.removeAttribute('value')
+    switch (task.stage) {
+      case 'progress':
+        if (task.total) {
+          const percent = Math.floor(task.bytes * 100 / task.total)
+          progress.value = percent
+          text.textContent = '下载中 ' + percent + '%'
+        } else {
+          text.textContent = task.bytes ? '下载中 · ' + formatSize(task.bytes) : '下载中…'
+        }
         break
-      }
-      busy(false)
-      $('#message').classList.add('error')
-      $('#message').textContent = '下载失败 · ' + event.message
-      break
-    case 'saved':
-    case 'cancelled':
-      busy(false)
-      $('#message').textContent = event.type === 'saved' ? '已提交到浏览器下载' : '已取消下载'
-      break
+      case 'merging':
+        progress.value = 100
+        text.textContent = '合并音视频…'
+        break
+      case 'saving':
+        progress.value = 100
+        text.textContent = '保存中…'
+        break
+      case 'retry':
+        text.textContent = '正在切换下载线路…'
+        break
+      case 'failed':
+        row.querySelector('.meter').classList.add('error')
+        text.textContent = '下载失败 · ' + task.error
+        cancel.setAttribute('aria-label', '关闭错误')
+        break
+    }
   }
+  if (media) {
+    busy(currentIndex >= 0)
+    if (currentIndex >= 0) {
+      $('#quality').selectedIndex = currentIndex
+      updateSize()
+    }
+  } else if (!platform) {
+    $('#empty').hidden = tasks.size > 0
+  }
+}
+
+function onMessage(event) {
+  if (event.type === 'ready') {
+    identify()
+    return
+  }
+  if (event.type === 'task') {
+    tasks.set(event.task.id, event.task)
+  } else {
+    const id = event.type === 'done' ? event.task.id : event.id
+    tasks.delete(id)
+    document.getElementById(id).remove()
+    if (event.type === 'done') $('#message').textContent = event.message
+  }
+  renderTasks()
 }
 
 async function connect() {
   status('正在识别视频…')
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+    tabId = tab.id
     const host = tab.url && new URL(tab.url).hostname
     if (/(^|\.)douyin\.com$/.test(host)) platform = '抖音'
     else if (/(^|\.)bilibili\.com$/.test(host)) platform = '哔哩哔哩'
-    else {
-      status('当前页不支持视频下载', { sites: true })
-      return
-    }
-    const [{ documentId }] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id }, files: ['mp4.js', 'download.js']
-    })
-    target = { tabId: tab.id, documentIds: [documentId] }
-    port = chrome.tabs.connect(tab.id, { documentId })
+
+    const result = await chrome.runtime.sendMessage({ type: 'prepare' })
+    if (result.error) throw new Error(result.error)
+    port = chrome.runtime.connect({ name: 'downloads' })
     port.onMessage.addListener(onMessage)
     port.onDisconnect.addListener(() => {
       port = undefined
-      status(chrome.runtime.lastError?.message || '视频页已关闭或刷新', { error: true })
+      tasks.clear()
+      $('#tasks').replaceChildren()
+      status(chrome.runtime.lastError?.message || '后台下载连接已断开', { error: true })
     })
   } catch (error) {
     status(error.message, { error: true })
@@ -152,11 +186,10 @@ $('#refresh').onclick = () => port ? identify() : connect()
 $('#quality').onchange = updateSize
 $('#download').onclick = () => {
   $('#message').textContent = ''
-  $('#message').classList.remove('error')
-  $('#progressText').textContent = '准备下载…'
-  $('progress').removeAttribute('value')
   busy(true)
-  port.postMessage({ type: 'start', media, index: $('#quality').selectedIndex })
+  port.postMessage({
+    type: 'start', id: crypto.randomUUID(), tabId, title: media.title,
+    duration: media.duration, choice: media.choices[$('#quality').selectedIndex]
+  })
 }
-$('#cancel').onclick = () => port.postMessage({ type: 'cancel' })
 connect()
