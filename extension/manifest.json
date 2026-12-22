@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "拾帧 · 视频下载",
+  "description": "将当前抖音或哔哩哔哩视频保存为 MP4。",
+  "version": "1.0.0",
+  "minimum_chrome_version": "106",
+  "permissions": ["activeTab", "scripting"],
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "action": {
+    "default_title": "拾帧 · 视频下载",
+    "default_popup": "popup.html"
+  }
+}
