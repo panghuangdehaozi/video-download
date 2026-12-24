@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { EventEmitter, once } from 'node:events'
+import { readDouyin } from '../extension/sources.js'
 
 const source = readFileSync(new URL('../extension/download.js', import.meta.url), 'utf8')
 
@@ -48,9 +49,9 @@ function background() {
     })
     return {
       tasks, port,
-      start: id => port.emit('command', {
+      start: (id, choice = { label: '720P', video: ['https://v1.douyinvod.com/' + id] }) => port.emit('command', {
         type: 'start', id, title: '作品 ' + id, tabId: id, duration: 1,
-        choice: { label: '720P', video: ['https://v1.douyinvod.com/' + id] }
+        choice
       })
     }
   }
@@ -89,4 +90,35 @@ test('无人查看时请求失败，下一次打开能看到错误并清除', as
   other.port.emit('command', { type: 'dismiss', id: 3 })
   assert.equal(open().tasks.size, 0)
   assert.equal(files.length, 0)
+})
+
+test('推荐流首条线路返回 403 后，关闭原页仍可从同画质另一条线路下载', async () => {
+  const rate = path => ({
+    width: 720, height: 1280, videoFormat: 'mp4',
+    playAddr: [{ src: 'https://v1.douyinvod.com/' + path }]
+  })
+  const video = { bitRateList: [rate('old'), rate('working')] }
+  const player = {
+    currentSrc: 'blob:https://www.douyin.com/video', videoWidth: 720, videoHeight: 1280,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 720, bottom: 700 }),
+    querySelectorAll: () => [],
+    __reactFiber$test: { memoizedProps: { awemeInfo: { desc: '测试', video } } }
+  }
+  const media = runInNewContext('(' + readDouyin + ')()', {
+    location: new URL('https://www.douyin.com/'), URL,
+    document: { querySelectorAll: () => [player] }, innerWidth: 1200, innerHeight: 720,
+    getComputedStyle: () => ({ visibility: 'visible' })
+  })
+  const { open, requests, files } = background()
+  const popup = open()
+  popup.start(4, media.choices[0])
+  popup.port.emit('close')
+  requests.get('/old').resolve(new Response('', { status: 403 }))
+  await new Promise(resolve => setImmediate(resolve))
+  const next = open()
+  assert.equal(next.tasks.get(4).error, undefined)
+  const saved = once(next.port, 'done')
+  requests.get('/working').resolve(new Response('0000ftypmp42'))
+  await saved
+  assert.deepEqual(files, [['作品 4.mp4', '0000ftypmp42']])
 })

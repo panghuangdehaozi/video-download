@@ -50,9 +50,9 @@ test('缺失的分 P 和受保护的视频明确报错', async () => {
   assert.match((await bili(1, () => ({ is_drm: true }))).error, /受保护/)
 })
 
-function douyin(players) {
+function douyin(players, path = '/?modal_id=77') {
   return runInNewContext('(' + readDouyin + ')()', {
-    location: new URL('https://www.douyin.com/?modal_id=77'),
+    location: new URL(path, 'https://www.douyin.com'),
     document: { title: '详情 - 抖音', querySelectorAll: () => players },
     innerWidth: 1280, innerHeight: 720, URL,
     getComputedStyle: () => ({ visibility: 'visible' })
@@ -89,4 +89,29 @@ test('抖音支持普通 MP4 播放器，不接受未知站点和空页面', () 
   assert.equal(result.title, '详情')
   assert.match(douyin([player('https://v2.douyinvod.com.example.org/a.mp4', 640)]).error, /未找到/)
   assert.match(douyin([]).error, /未检测到/)
+})
+
+test('抖音推荐流优先使用播放器地址，只在相同分辨率内合并备用线路', () => {
+  const cdn = 'https://v1.douyinvod.com/'
+  const rate = (width, path) => ({
+    width, height: 600, videoFormat: 'mp4', dataSize: 100,
+    playAddr: [{ src: cdn + path }]
+  })
+  const current = player(cdn + 'playing', 640)
+  current.querySelectorAll = () => [
+    { src: cdn + 'playing' }, { src: cdn + 'mirror' }, { src: 'https://example.org/video.mp4' }
+  ]
+  current.__reactFiber$test = { memoizedProps: { awemeInfo: {
+    awemeId: '44', desc: '播放中', video: { bitRateList: [
+      rate(960, 'high'), rate(640, 'first'), rate(640, 'second')
+    ] }
+  } } }
+
+  const result = douyin([current], '/?recommend=1')
+  assert.equal(result.choices.length, 2)
+  assert.equal(result.choices[0].label, '640 × 600')
+  assert.deepEqual([...result.choices[0].video], ['playing', 'mirror', 'first', 'second'].map(s => cdn + s))
+  assert.equal(result.choices[0].size, undefined)
+  assert.deepEqual([...result.choices[1].video], [cdn + 'high'])
+  assert.equal(douyin([current], '/video/44').choices[0].label, '960 × 600')
 })

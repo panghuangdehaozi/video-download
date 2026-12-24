@@ -103,29 +103,39 @@ export function readDouyin() {
     const { player, work } = current || players[0]
     if (player.mediaKeys) throw new Error('不支持受保护的视频')
     const video = work?.video
-    const choices = []
+    const qualities = new Map()
+    function addQuality(label, urls, size) {
+      if (!urls.length) return
+      const choice = qualities.get(label)
+      if (choice) {
+        choice.video = [...new Set([...choice.video, ...urls])]
+      } else {
+        qualities.set(label, { label, video: [...new Set(urls)], size })
+      }
+    }
+
+    const playing = addresses([
+      player.currentSrc, ...[...player.querySelectorAll('source')].map(item => item.src)
+    ])
+    const currentLabel = player.videoWidth ? player.videoWidth + ' × ' + player.videoHeight : '当前画质'
     const rates = video?.bitRateList?.filter(item =>
       item.videoFormat === 'mp4' && !item.playerAccessKey && item.playAddr?.length)
     if (rates?.length && !video.bitRateAudioList?.length) {
+      // 推荐流先用播放器实际选中的地址，详情页保留原有的高清优先顺序。
+      if (!pageId) addQuality(currentLabel, playing)
       rates.sort((a, b) => b.width * b.height - a.width * a.height ||
         a.isH265 - b.isH265 || b.bitRate - a.bitRate)
       for (const rate of rates) {
         const label = rate.width + ' × ' + rate.height
         const urls = addresses(rate.playAddr.map(item => item.src))
-        if (urls.length && !choices.some(item => item.label === label)) {
-          choices.push({ label, video: urls, size: rate.dataSize })
-        }
+        addQuality(label, urls, rate.dataSize)
       }
+      if (pageId) addQuality(currentLabel, playing)
+    } else {
+      addQuality(currentLabel, [...playing, ...addresses((video?.playAddr ?? []).map(item => item.src))])
     }
-    if (!choices.length) {
-      const urls = addresses([
-        player.currentSrc, ...[...player.querySelectorAll('source')].map(item => item.src),
-        ...(video?.playAddr ?? []).map(item => item.src)
-      ])
-      if (!urls.length) throw new Error('未找到抖音 MP4 地址，请先播放视频')
-      const label = player.videoWidth ? player.videoWidth + ' × ' + player.videoHeight : '当前画质'
-      choices.push({ label, video: [...new Set(urls)] })
-    }
+    const choices = [...qualities.values()]
+    if (!choices.length) throw new Error('未找到抖音 MP4 地址，请先播放视频')
     const title = work?.desc?.trim() || document.title.replace(/\s*-\s*抖音$/, '').trim()
     return {
       title: title || '抖音视频-' + (work?.awemeId || Date.now()),
