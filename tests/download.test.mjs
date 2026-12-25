@@ -26,12 +26,12 @@ function background() {
   }
   runInNewContext(source, {
     chrome: { runtime },
-    URL, AbortController, performance, TransformStream, Response, clearTimeout, console,
+    URL, Blob, AbortController, performance, TransformStream, Response, clearTimeout, console,
     setTimeout: (fn, ms) => setTimeout(fn, ms).unref(),
-    fetch(url, { signal }) {
+    fetch(url, { signal, headers }) {
       const { promise, resolve, reject } = Promise.withResolvers()
       signal.addEventListener('abort', () => reject(signal.reason))
-      requests.set(url.pathname, { signal, resolve })
+      requests.set(url.pathname, { signal, resolve, range: headers.Range })
       return promise
     }
   })
@@ -121,4 +121,35 @@ test('推荐流首条线路返回 403 后，关闭原页仍可从同画质另一
   requests.get('/working').resolve(new Response('0000ftypmp42'))
   await saved
   assert.deepEqual(files, [['作品 4.mp4', '0000ftypmp42']])
+})
+
+test('直链按 Content-Range 继续下载，仅在收齐文件后保存', async () => {
+  const { open, requests, files } = background()
+  const popup = open()
+  popup.start(5, { label: '360p', video: ['https://r1.googlevideo.com/videoplayback?itag=18'] })
+  const first = requests.get('/videoplayback')
+  assert.equal(first.range, 'bytes=0-')
+  first.resolve(new Response('0000ftyp', { status: 206, headers: { 'Content-Range': 'bytes 0-7/12' } }))
+  await new Promise(resolve => setImmediate(resolve))
+  const second = requests.get('/videoplayback')
+  assert.equal(second.range, 'bytes=8-')
+  assert.equal(files.length, 0)
+  const saved = once(popup.port, 'done')
+  second.resolve(new Response('mp42', { status: 206, headers: { 'Content-Range': 'bytes 8-11/12' } }))
+  await saved
+  assert.deepEqual(files, [['作品 5.mp4', '0000ftypmp42']])
+})
+
+test('服务器重复返回上一段时终止任务，不保存残缺文件', async () => {
+  const { open, requests, files } = background()
+  const popup = open()
+  popup.start(6, { label: '480P', video: ['https://sample.v.smtcdns.com/movie.mp4'] })
+  for (let i = 0; i < 2; i++) {
+    requests.get('/movie.mp4').resolve(new Response('0000ftyp', {
+      status: 206, headers: { 'Content-Range': 'bytes 0-7/12' }
+    }))
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.match(popup.tasks.get(6).error, /范围/)
+  assert.equal(files.length, 0)
 })

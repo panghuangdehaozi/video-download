@@ -1,4 +1,4 @@
-// executeScript 会把函数单独注入页面，两个入口都不依赖外部作用域。
+// executeScript 会把函数单独注入页面，各入口都不依赖外部作用域。
 export async function readBilibili() {
   async function request(path, params) {
     const url = new URL(path, 'https://api.bilibili.com')
@@ -142,6 +142,118 @@ export function readDouyin() {
       cover: video?.cover || player.poster,
       duration: video?.duration ? video.duration / 1000 : player.duration,
       choices
+    }
+  } catch (error) {
+    return { error: error.message }
+  }
+}
+
+export function readYouTube() {
+  function direct(address) {
+    if (!/^https:\/\/[\w.-]+\.googlevideo\.com\//i.test(address)) return false
+    const params = new URL(address).searchParams
+    return !['range', 'sq', 'ump', 'sabr'].some(key => params.has(key))
+  }
+
+  try {
+    const id = new URL(location.href).searchParams.get('v')
+      || location.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]+)/)?.[1]
+    if (!id) throw new Error('请打开 YouTube 视频或 Shorts')
+    const player = document.querySelector('ytd-reel-video-renderer[is-active] #movie_player')
+      || document.getElementById('movie_player')
+    const video = player?.querySelector('video.html5-main-video')
+    if (player?.classList.contains('ad-showing')) throw new Error('请在广告结束后重新识别')
+
+    // 站内切换视频后，初始数据可能仍属于上一条视频。
+    const current = player?.getPlayerResponse?.()
+    if (current?.videoDetails?.videoId && current.videoDetails.videoId !== id) {
+      throw new Error('YouTube 正在切换视频，请稍后重新识别')
+    }
+    const responses = [current, window.ytInitialPlayerResponse].filter(r => r?.videoDetails?.videoId === id)
+    const details = responses[0]?.videoDetails
+    const streams = responses.map(r => r.streamingData).filter(Boolean)
+    if (responses.some(r => r.playabilityStatus?.status && r.playabilityStatus.status !== 'OK')) {
+      throw new Error('当前 YouTube 视频不可播放')
+    }
+    if (video?.mediaKeys || streams.some(data => data.drmFamilies?.length || data.licenseInfos?.length)) {
+      throw new Error('不支持受保护的 YouTube 视频')
+    }
+    if (details?.isLive || details?.isUpcoming || video?.duration === Infinity) {
+      throw new Error('不支持直播或尚未开始的视频')
+    }
+
+    const choices = []
+    const formats = streams.flatMap(data => data.formats ?? [])
+    const adaptive = streams.flatMap(data => data.adaptiveFormats ?? [])
+    const available = format => direct(format.url) && !format.drmFamilies?.length && !format.drmTrackType
+    const sound = adaptive.filter(f => available(f) && /^audio\/mp4\b/.test(f.mimeType)
+      && (!f.audioTrack || f.audioTrack.audioIsDefault))
+      .sort((a, b) => b.bitrate - a.bitrate)[0]
+
+    // formats 是音画合一的文件。独立视频轨道只有配到音轨后才能提供下载。
+    for (const format of [...formats, ...adaptive]) {
+      if (!available(format) || !/^video\/mp4\b/.test(format.mimeType)) continue
+      const separate = adaptive.includes(format)
+      if (separate && !sound) continue
+      const label = format.qualityLabel || (format.height ? format.height + 'p' : 'MP4')
+      if (choices.some(item => item.label === label)) continue
+      const track = { label, height: format.height, video: [format.url] }
+      if (separate) track.audio = [sound.url]
+      if (format.contentLength && (!separate || sound.contentLength)) {
+        track.size = Number(format.contentLength) + (separate ? Number(sound.contentLength) : 0)
+      }
+      choices.push(track)
+    }
+
+    if (direct(video?.currentSrc)) {
+      const url = new URL(video.currentSrc)
+      const itag = Number(url.searchParams.get('itag'))
+      const combined = [18, 22].includes(itag) || formats.some(f => f.itag === itag && /^video\/mp4\b/.test(f.mimeType))
+      if (combined || url.pathname.endsWith('.mp4') && !itag) {
+        const label = video.videoHeight ? video.videoHeight + 'p' : '当前画质'
+        if (!choices.some(c => c.label === label)) choices.push({ label, height: video.videoHeight, video: [url.href] })
+      }
+    }
+    if (!choices.length) throw new Error('此 YouTube 视频未提供可直接下载的 MP4')
+    choices.sort((a, b) => b.height - a.height)
+    return {
+      title: details?.title || document.title.replace(/ - YouTube$/, ''),
+      cover: details?.thumbnail?.thumbnails?.at(-1)?.url || video?.poster,
+      duration: Number(details?.lengthSeconds) || video?.duration,
+      choices
+    }
+  } catch (error) {
+    return { error: error.message }
+  }
+}
+
+export function readTencent() {
+  try {
+    const pageId = location.pathname.match(/\/([\w-]+)\.html$/)?.[1]
+      || new URL(location.href).searchParams.get('vid')
+    if (!pageId || location.pathname === '/error.html') throw new Error('请打开腾讯视频播放页')
+    const root = document.querySelector('#main-player') || document
+    const text = root.body?.innerText ?? root.innerText
+    if (/广告剩余|跳过广告/.test(text)) throw new Error('请在广告结束后重新识别')
+    if (/试看(?:结束|\s*\d+\s*分)|开通会员观看完整/.test(text)) {
+      throw new Error('不支持腾讯视频试看内容')
+    }
+    const [video] = [...root.querySelectorAll('video')]
+      .filter(v => v.currentSrc && v.clientWidth && v.clientHeight)
+      .sort((a, b) => Number(a.paused) - Number(b.paused) || b.clientWidth - a.clientWidth)
+    if (!video) throw new Error('请先播放腾讯视频正片')
+    if (video.mediaKeys) throw new Error('不支持受保护的腾讯视频')
+    if (video.duration === Infinity) throw new Error('不支持直播')
+    const urls = [video.currentSrc, ...[...video.querySelectorAll('source')].map(item => item.src)]
+      .filter(url => /^https:\/\/[\w.-]+\.(v\.smtcdns\.com|gtimg\.com|tc\.qq\.com|video\.qq\.com)\//i.test(url))
+    const mp4 = urls.filter(url => /\.mp4$/i.test(new URL(url).pathname))
+    if (!mp4.length) throw new Error('此腾讯视频未提供可直接下载的 MP4')
+    const title = document.querySelector('.player-play-title__title, h1')?.textContent.trim()
+      || document.title.replace(/[_ -]腾讯视频.*$/, '')
+    return {
+      title, cover: video.poster || document.querySelector('meta[property="og:image"]')?.content,
+      duration: video.duration,
+      choices: [{ label: video.videoHeight ? video.videoHeight + 'P' : '当前画质', video: [...new Set(mp4)] }]
     }
   } catch (error) {
     return { error: error.message }

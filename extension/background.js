@@ -18,10 +18,12 @@ async function prepareDownloads() {
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })
   if (contexts.length) return
   await chrome.declarativeNetRequest.updateSessionRules({
-    removeRuleIds: [1, 2],
+    removeRuleIds: [1, 2, 3, 4],
     addRules: [
       mediaRule(1, ['bilivideo.com', 'bilivideo.cn', 'bilivideo.net'], 'https://www.bilibili.com/'),
-      mediaRule(2, ['douyinvod.com'], 'https://www.douyin.com/')
+      mediaRule(2, ['douyinvod.com'], 'https://www.douyin.com/'),
+      mediaRule(3, ['googlevideo.com'], 'https://www.youtube.com/'),
+      mediaRule(4, ['v.smtcdns.com', 'gtimg.com', 'tc.qq.com', 'video.qq.com'], 'https://v.qq.com/')
     ]
   })
   await chrome.offscreen.createDocument({

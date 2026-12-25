@@ -1,6 +1,12 @@
-import { readBilibili, readDouyin } from './sources.js'
+import { readBilibili, readDouyin, readYouTube, readTencent } from './sources.js'
 
 const $ = selector => document.querySelector(selector)
+const platforms = [
+  { host: /(^|\.)douyin\.com$/, name: '抖音', read: readDouyin, world: 'MAIN' },
+  { host: /(^|\.)bilibili\.com$/, name: '哔哩哔哩', read: readBilibili, world: 'ISOLATED' },
+  { host: /^(www\.|m\.)?youtube\.com$/, name: 'YouTube', read: readYouTube, world: 'MAIN' },
+  { host: /(^|\.)v\.qq\.com$/, name: '腾讯视频', read: readTencent, world: 'ISOLATED' }
+]
 const tasks = new Map()
 let media, platform, tabId, port
 
@@ -40,12 +46,12 @@ function showMedia(result) {
   media = result
   $('#empty').hidden = true
   $('#media').hidden = false
-  $('#platform').textContent = platform
+  $('#platform').textContent = platform.name
   $('#title').textContent = media.title
   const preview = $('.preview')
   const cover = $('#cover')
   preview.classList.add('compact')
-  if (/^https:\/\/[\w.-]+\.(hdslb\.com|biliimg\.com|douyinpic\.com|douyinstatic\.com|byteimg\.com)\//.test(media.cover)
+  if (/^https:\/\/[\w.-]+\.(hdslb\.com|biliimg\.com|douyinpic\.com|douyinstatic\.com|byteimg\.com|ytimg\.com|qpic\.cn|gtimg\.com)\//.test(media.cover)
       && !media.cover.endsWith('/transparent.png')) {
     cover.onload = () => {
       preview.style.setProperty('--cover', 'url(' + JSON.stringify(cover.src) + ')')
@@ -70,11 +76,10 @@ async function identify() {
   }
   status('正在识别视频…')
   try {
-    const douyin = platform === '抖音'
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId },
-      world: douyin ? 'MAIN' : 'ISOLATED',
-      func: douyin ? readDouyin : readBilibili
+      world: platform.world,
+      func: platform.read
     })
     if (result.error) throw new Error(result.error)
     showMedia(result)
@@ -164,8 +169,7 @@ async function connect() {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
     tabId = tab.id
     const host = tab.url && new URL(tab.url).hostname
-    if (/(^|\.)douyin\.com$/.test(host)) platform = '抖音'
-    else if (/(^|\.)bilibili\.com$/.test(host)) platform = '哔哩哔哩'
+    platform = platforms.find(site => site.host.test(host))
 
     const result = await chrome.runtime.sendMessage({ type: 'prepare' })
     if (result.error) throw new Error(result.error)

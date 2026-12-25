@@ -22,35 +22,64 @@ function filename(title) {
   return name.replace(/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i, '_$&') + '.mp4'
 }
 
+// 同一个文件的服务器响应可能只覆盖一部分字节。按实际终点继续，不改写媒体 URL。
+async function fetchFile(url, track, signal, update) {
+  track.bytes = 0
+  track.total = 0
+  const parts = []
+  do {
+    const start = track.bytes
+    const response = await fetch(url, {
+      signal, credentials: 'omit', headers: { Range: 'bytes=' + start + '-' }
+    })
+    if (!response.ok) throw new Error('媒体请求失败（HTTP ' + response.status + '）')
+    let end
+    const range = response.headers.get('Content-Range')
+    if (range) {
+      const match = range.match(/^bytes (\d+)-(\d+)\/(\d+)$/)
+      if (!match) throw new Error('媒体响应范围无效')
+      const [, first, last, total] = match.map(Number)
+      if (first !== start || last < first || last >= total || (start && total !== track.total)) {
+        throw new Error('媒体响应范围不连续')
+      }
+      track.total = total
+      end = last + 1
+    } else {
+      if (start || response.status === 206) throw new Error('缺少媒体响应范围')
+      track.total = Number(response.headers.get('Content-Length'))
+      end = track.total
+    }
+    const stream = response.body.pipeThrough(new TransformStream({
+      transform(chunk, controller) {
+        track.bytes += chunk.byteLength
+        update()
+        controller.enqueue(chunk)
+      }
+    }))
+    parts.push(await new Response(stream).blob())
+    if (end && track.bytes !== end) throw new Error('媒体响应长度不符')
+  } while (track.bytes < track.total)
+
+  const blob = new Blob(parts, { type: 'video/mp4' })
+  if (await blob.slice(4, 8).text() !== 'ftyp') throw new Error('服务器未返回 MP4 文件')
+  return blob
+}
+
+const mediaDomains = [
+  'douyinvod.com', 'douyin.com', 'zjcdn.com', 'bytecdn.cn',
+  'bilivideo.com', 'bilivideo.cn', 'bilivideo.net', 'bilibili.com', 'akamaized.net',
+  'googlevideo.com', 'v.smtcdns.com', 'gtimg.com', 'tc.qq.com', 'video.qq.com'
+]
+
 async function fetchTrack(urls, track, signal, update) {
   if (!urls.length) throw new Error('没有可用的媒体地址')
   for (const [index, address] of urls.entries()) {
     const url = new URL(address)
-    if (url.protocol !== 'https:' || !/\.(douyinvod\.com|douyin\.com|zjcdn\.com|bytecdn\.cn|bilivideo\.(com|cn|net)|bilibili\.com|akamaized\.net)$/.test(url.hostname)) {
+    if (url.protocol !== 'https:' || !mediaDomains.some(domain => url.hostname.endsWith('.' + domain))) {
       throw new Error('媒体地址不属于受支持的视频站点')
     }
     try {
-      const response = await fetch(url, { signal, credentials: 'omit', headers: { Range: 'bytes=0-' } })
-      if (!response.ok) throw new Error('媒体请求失败（HTTP ' + response.status + '）')
-      const range = response.headers.get('Content-Range')
-      if (range) {
-        const match = range.match(/^bytes 0-(\d+)\/(\d+)$/)
-        if (!match || Number(match[1]) + 1 !== Number(match[2])) {
-          throw new Error('服务器仅返回部分视频')
-        }
-      }
-      track.total = Number(response.headers.get('Content-Length'))
-      track.bytes = 0
-      const stream = response.body.pipeThrough(new TransformStream({
-        transform(chunk, controller) {
-          track.bytes += chunk.byteLength
-          update()
-          controller.enqueue(chunk)
-        }
-      }))
-      const blob = await new Response(stream, { headers: { 'Content-Type': 'video/mp4' } }).blob()
-      if (await blob.slice(4, 8).text() !== 'ftyp') throw new Error('服务器未返回 MP4 文件')
-      return blob
+      return await fetchFile(url, track, signal, update)
     } catch (error) {
       if (signal.aborted || index === urls.length - 1) throw error
       console.warn('媒体线路失败，切换到下一条线路', error)

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
-import { readBilibili, readDouyin } from '../extension/sources.js'
+import { readBilibili, readDouyin, readYouTube, readTencent } from '../extension/sources.js'
 
 // 与 scripting.executeScript 一样，检测函数独立运行，不共享模块作用域。
 function bili(page, play) {
@@ -114,4 +114,106 @@ test('抖音推荐流优先使用播放器地址，只在相同分辨率内合�
   assert.equal(result.choices[0].size, undefined)
   assert.deepEqual([...result.choices[1].video], [cdn + 'high'])
   assert.equal(douyin([current], '/video/44').choices[0].label, '960 × 600')
+})
+
+const ytFile = itag => 'https://r1.googlevideo.com/videoplayback?itag=' + itag
+function youtube(data, { path = '/watch?v=active', initial, video = {}, ad = false } = {}) {
+  const movie = {
+    getPlayerResponse: () => data,
+    querySelector: () => video,
+    classList: { contains: () => ad }
+  }
+  return runInNewContext('(' + readYouTube + ')()', {
+    location: new URL(path, 'https://www.youtube.com'), URL,
+    document: { title: '测试 - YouTube', getElementById: () => movie, querySelector: () => null },
+    window: { ytInitialPlayerResponse: initial }
+  })
+}
+
+const ytDetails = { videoId: 'active', title: '示例', lengthSeconds: '15' }
+const mp4 = { mimeType: 'video/mp4', height: 360, url: ytFile(18), itag: 18 }
+test('YouTube 合并相同画质选项并优先选用默认语言音轨', () => {
+  const result = youtube({
+    videoDetails: ytDetails,
+    streamingData: {
+      formats: [mp4],
+      adaptiveFormats: [
+        { ...mp4, itag: 134, url: ytFile(134) },
+        { ...mp4, height: 1080, itag: 137, url: ytFile(137), contentLength: '1000' },
+        { mimeType: 'audio/mp4', bitrate: 200, url: ytFile(141), audioTrack: { audioIsDefault: false } },
+        { mimeType: 'audio/mp4', bitrate: 100, url: ytFile(140), audioTrack: { audioIsDefault: true }, contentLength: '200' }
+      ]
+    }
+  })
+  assert.equal(result.title, '示例')
+  assert.equal(result.duration, 15)
+  assert.equal(result.choices.map(c => c.label).join(','), '1080p,360p')
+  assert.equal(result.choices[0].audio[0], ytFile(140))
+  assert.equal(result.choices[0].size, 1200)
+  assert.equal(result.choices[1].video[0], ytFile(18))
+  assert.equal(result.choices[1].audio, undefined)
+})
+
+test('YouTube Shorts 按作品 ID 匹配，避免切换时下载旧视频或广告', () => {
+  const initial = { videoDetails: ytDetails, streamingData: { formats: [mp4] } }
+  assert.equal(youtube(undefined, { path: '/shorts/active', initial }).choices[0].video[0], ytFile(18))
+  assert.match(youtube(initial, { path: '/shorts/other' }).error, /切换/)
+  assert.match(youtube(initial, { ad: true }).error, /广告/)
+  assert.match(youtube(initial, { video: { mediaKeys: {} } }).error, /受保护/)
+  assert.match(youtube({ ...initial, videoDetails: { ...ytDetails, isLive: true } }).error, /直播/)
+})
+
+test('YouTube 播放器只给出作品信息时，仅使用同一作品的初始直链', () => {
+  const current = { videoDetails: ytDetails, streamingData: { adaptiveFormats: [] } }
+  const initial = { videoDetails: ytDetails, streamingData: { formats: [mp4] } }
+  assert.equal(youtube(current, { initial }).choices[0].video[0], ytFile(18))
+  const previous = { ...initial, videoDetails: { videoId: 'previous' } }
+  assert.match(youtube(current, { initial: previous }).error, /直接下载/)
+})
+
+test('YouTube 当前播放地址只接受完整的音画合一文件', () => {
+  const current = { videoDetails: ytDetails }
+  const video = { currentSrc: ytFile(22), videoHeight: 720 }
+  assert.equal(youtube(current, { video }).choices[0].video[0], ytFile(22))
+  assert.match(youtube(current, { video: { currentSrc: ytFile(137) } }).error, /直接下载/)
+})
+
+test('YouTube 拒绝专用流、无音轨的独立视频、非媒体域名和片段地址', () => {
+  for (const streamingData of [
+    { serverAbrStreamingUrl: ytFile(0) },
+    { formats: [{ mimeType: 'video/mp4', signatureCipher: 'unsupported' }] },
+    { adaptiveFormats: [mp4] },
+    { formats: [{ ...mp4, url: 'https://r.googlevideo.com.example.org/movie.mp4' }] },
+    { formats: [{ ...mp4, url: ytFile(18) + '&range=2-10' }] }
+  ]) {
+    assert.match(youtube({ videoDetails: ytDetails, streamingData }).error, /直接下载/)
+  }
+})
+
+function tencent(src, { mediaKeys, text = '', duration = 181 } = {}) {
+  const video = {
+    currentSrc: src, clientWidth: 800, clientHeight: 450, videoHeight: 486,
+    duration, mediaKeys, querySelectorAll: () => []
+  }
+  const root = { innerText: text, querySelectorAll: () => [video] }
+  return runInNewContext('(' + readTencent + ')()', {
+    location: new URL('https://v.qq.com/x/page/example.html'), URL,
+    document: {
+      title: '腾讯视频',
+      querySelector: s => s === '#main-player' ? root : { textContent: ' 示例 ', content: 'https://puui.qpic.cn/test' }
+    }
+  })
+}
+
+test('腾讯视频保留完整 MP4 地址，拒绝试看、加密、直播及不完整的分片', () => {
+  const src = 'https://cdn.v.smtcdns.com/test.mp4?quality=hd'
+  const result = tencent(src)
+  assert.equal(result.title, '示例')
+  assert.equal(result.choices[0].video[0], src)
+  assert.match(tencent(src, { text: '广告剩余 15 秒' }).error, /广告/)
+  assert.match(tencent(src, { text: '试看5分钟' }).error, /试看/)
+  assert.match(tencent(src, { mediaKeys: {} }).error, /受保护/)
+  assert.match(tencent(src, { duration: Infinity }).error, /直播/)
+  assert.match(tencent('https://media.gtimg.com/file.1.ts').error, /直接下载/)
+  assert.match(tencent('https://media.gtimg.com.invalid/file.mp4').error, /直接下载/)
 })
