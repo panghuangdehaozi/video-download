@@ -55,6 +55,7 @@ export async function readBilibili() {
     }
     if (!choices.length) throw new Error('没有可下载的 MP4 或 DASH 视频流')
     return {
+      videoId: info.bvid + '/' + part.cid,
       title: info.pages.length > 1 ? info.title + ' - P' + page + ' ' + part.part : info.title,
       cover: info.pic.replace(/^http:/, 'https:'),
       duration: play.timelength / 1000, choices
@@ -138,6 +139,7 @@ export function readDouyin() {
     if (!choices.length) throw new Error('未找到抖音 MP4 地址，请先播放视频')
     const title = work?.desc?.trim() || document.title.replace(/\s*-\s*抖音$/, '').trim()
     return {
+      videoId: work?.awemeId || pageId || choices[0].video[0],
       title: title || '抖音视频-' + (work?.awemeId || Date.now()),
       cover: video?.cover || player.poster,
       duration: video?.duration ? video.duration / 1000 : player.duration,
@@ -217,6 +219,7 @@ export function readYouTube() {
     if (!choices.length) throw new Error('此 YouTube 视频未提供可直接下载的 MP4')
     choices.sort((a, b) => b.height - a.height)
     return {
+      videoId: id,
       title: details?.title || document.title.replace(/ - YouTube$/, ''),
       cover: details?.thumbnail?.thumbnails?.at(-1)?.url || video?.poster,
       duration: Number(details?.lengthSeconds) || video?.duration,
@@ -229,8 +232,8 @@ export function readYouTube() {
 
 export function readTencent() {
   try {
-    const pageId = location.pathname.match(/\/([\w-]+)\.html$/)?.[1]
-      || new URL(location.href).searchParams.get('vid')
+    const pageId = new URL(location.href).searchParams.get('vid')
+      || location.pathname.match(/\/([\w-]+)\.html$/)?.[1]
     if (!pageId || location.pathname === '/error.html') throw new Error('请打开腾讯视频播放页')
     const root = document.querySelector('#main-player') || document
     const text = root.body?.innerText ?? root.innerText
@@ -251,7 +254,7 @@ export function readTencent() {
     const title = document.querySelector('.player-play-title__title, h1')?.textContent.trim()
       || document.title.replace(/[_ -]腾讯视频.*$/, '')
     return {
-      title, cover: video.poster || document.querySelector('meta[property="og:image"]')?.content,
+      videoId: pageId, title, cover: video.poster || document.querySelector('meta[property="og:image"]')?.content,
       duration: video.duration,
       choices: [{ label: video.videoHeight ? video.videoHeight + 'P' : '当前画质', video: [...new Set(mp4)] }]
     }

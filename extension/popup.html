@@ -8,14 +8,25 @@
   <script type="module" src="popup.js"></script>
 </head>
 <body>
-  <header>
-    <img src="icons/mark.svg" width="28" height="28" alt="拾帧">
-    <h1>视频下载</h1>
-    <button id="refresh" aria-label="重新识别">
-      <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg>
-    </button>
-  </header>
-  <main>
+  <svg class="symbols" aria-hidden="true">
+    <symbol id="retry" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="3" d="M8 5v14m8-14v14"/></symbol>
+    <symbol id="resume" viewBox="0 0 24 24"><path d="M7 4 20 12 7 20Z"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 18V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v2M3 19l2-8h17l-2 8Z"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 5v5h5m4-3v5l3.5 2"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+  </svg>
+  <main id="home">
+    <header>
+      <img src="icons/mark.svg" width="28" height="28" alt="">
+      <h1>拾帧</h1>
+      <button id="refresh" aria-label="重新识别"><svg><use href="#retry"/></svg></button>
+      <button data-view="history" aria-label="下载历史"><svg><use href="#clock"/></svg></button>
+      <button data-view="settings" aria-label="设置">
+        <svg viewBox="0 0 24 24"><path d="M3 7h3m4 0h11M3 17h11m4 0h3"/><circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/></svg>
+      </button>
+    </header>
     <section id="empty">
       <p id="status" role="status">正在识别视频…</p>
       <nav hidden>
@@ -34,41 +45,65 @@
       </nav>
     </section>
     <section id="media" hidden>
-      <div class="preview">
+      <div class="preview compact">
         <img id="cover" alt="" referrerpolicy="no-referrer">
         <span id="platform"></span>
         <time id="duration"></time>
       </div>
       <h2 id="title"></h2>
-      <div class="settings">
-        <label for="quality">清晰度</label>
+      <div class="actions">
         <div class="select">
-          <select id="quality"></select>
+          <select id="quality" aria-label="清晰度"></select>
           <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
         </div>
-        <span id="size"></span>
+        <button id="download">
+          <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          <span>下载 MP4</span><small id="size"></small>
+        </button>
+        <div id="current"></div>
       </div>
-      <button id="download">
-        <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-        下载 MP4
-      </button>
     </section>
-    <section id="tasks" aria-label="后台下载"></section>
-    <p id="message" role="status"></p>
-    <template id="task">
-      <article>
-        <h3></h3>
-        <div class="transfer">
-          <div class="meter">
-            <progress max="100" aria-label="下载进度"></progress>
-            <span></span>
-          </div>
-          <button class="cancel" aria-label="取消下载">
-            <svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>
-          </button>
-        </div>
-      </article>
-    </template>
+    <section id="queue" hidden>
+      <h2>下载任务 <span id="count"></span></h2>
+      <div id="tasks"></div>
+    </section>
   </main>
+  <section id="history" hidden>
+    <header>
+      <button data-view="home" aria-label="返回"><svg><use href="#back"/></svg></button>
+      <h1>下载历史</h1>
+      <button id="clear">清空</button>
+    </header>
+    <p id="no-history">暂无下载记录</p>
+    <div id="records"></div>
+  </section>
+  <section id="settings" hidden>
+    <header>
+      <button data-view="home" aria-label="返回"><svg><use href="#back"/></svg></button>
+      <h1>设置</h1>
+    </header>
+    <label>视频页悬浮按钮<input type="checkbox" role="switch" id="floating"></label>
+    <label>记住各平台清晰度<input type="checkbox" role="switch" id="remember"></label>
+    <label>下载完成通知<input type="checkbox" role="switch" id="notifications"></label>
+    <label>记录下载历史<input type="checkbox" role="switch" id="historyEnabled"></label>
+  </section>
+  <p id="message" role="status"></p>
+  <template id="task">
+    <article>
+      <div class="row">
+        <div class="info"><h3></h3><p><span class="details"></span><span class="stage"></span></p></div>
+        <button class="control"><svg><use/></svg></button>
+        <button class="cancel"><svg><use href="#close"/></svg></button>
+      </div>
+      <progress max="100" aria-label="下载进度"></progress>
+      <div class="stats"><span></span><span></span></div>
+    </article>
+  </template>
+  <template id="record">
+    <article class="row">
+      <div class="info"><h3></h3><p></p></div>
+      <button aria-label="显示所在文件夹"><svg><use href="#folder"/></svg></button>
+    </article>
+  </template>
 </body>
 </html>

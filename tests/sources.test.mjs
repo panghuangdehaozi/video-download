@@ -2,6 +2,24 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
 import { readBilibili, readDouyin, readYouTube, readTencent } from '../extension/sources.js'
+import { preferredIndex, siteFor } from '../extension/sites.js'
+
+test('四个平台的入口只匹配对应站点', () => {
+  assert.equal(siteFor('https://www.douyin.com/').read, readDouyin)
+  assert.equal(siteFor('https://www.bilibili.com/video/BV1/').read, readBilibili)
+  assert.equal(siteFor('https://m.youtube.com/shorts/a').read, readYouTube)
+  assert.equal(siteFor('https://v.qq.com/x/page/a.html').read, readTencent)
+  assert.equal(siteFor('https://www.youtube.com.example.org/'), undefined)
+  assert.equal(siteFor('https://notv.qq.com/'), undefined)
+})
+
+test('优先匹配上次的画质，抖音横竖屏按短边匹配，没有对应档时用站点首选项', () => {
+  const sizes = ['1080 × 1920', '720 × 1376', '720 × 1280'].map(label => ({ label }))
+  assert.equal(preferredIndex(sizes, '720 × 1280'), 2)
+  assert.equal(preferredIndex(sizes, '1280 × 720'), 1)
+  assert.equal(preferredIndex(sizes, '480 × 720'), 0)
+  assert.equal(preferredIndex([{ label: '1080p' }, { label: '360p' }], '360p'), 1)
+})
 
 // 与 scripting.executeScript 一样，检测函数独立运行，不共享模块作用域。
 function bili(page, play) {
@@ -40,6 +58,7 @@ test('B 站按 URL 选择分 P，同档优先 H.264，选取最高码率 AAC', a
     }
   })
   assert.equal(result.title, '测试 - P2 乙')
+  assert.equal(result.videoId, 'BV123/20')
   assert.equal(result.choices.length, 2)
   assert.equal(result.choices[0].video[0], cdn + 'avc')
   assert.equal(result.choices[0].audio[0], cdn + 'a2')
@@ -78,6 +97,7 @@ test('抖音弹层优先于背景播放器，blob 播放器从当前作品读取
   } } }
   const result = douyin([player('https://v1.douyinvod.com/background.mp4', 800), current])
   assert.equal(result.title, '当前作品')
+  assert.equal(result.videoId, '77')
   assert.equal(result.choices.length, 2)
   assert.equal(result.choices[0].video[0], 'https://v1.douyinvod.com/960.mp4')
 })
@@ -146,6 +166,7 @@ test('YouTube 合并相同画质选项并优先选用默认语言音轨', () => 
     }
   })
   assert.equal(result.title, '示例')
+  assert.equal(result.videoId, 'active')
   assert.equal(result.duration, 15)
   assert.equal(result.choices.map(c => c.label).join(','), '1080p,360p')
   assert.equal(result.choices[0].audio[0], ytFile(140))
@@ -209,6 +230,7 @@ test('腾讯视频保留完整 MP4 地址，拒绝试看、加密、直播及不
   const src = 'https://cdn.v.smtcdns.com/test.mp4?quality=hd'
   const result = tencent(src)
   assert.equal(result.title, '示例')
+  assert.equal(result.videoId, 'example')
   assert.equal(result.choices[0].video[0], src)
   assert.match(tencent(src, { text: '广告剩余 15 秒' }).error, /广告/)
   assert.match(tencent(src, { text: '试看5分钟' }).error, /试看/)
